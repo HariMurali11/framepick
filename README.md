@@ -48,3 +48,7 @@ Speed depends on the machine. Reproduce with `python -m benchmarks.run`.
 ## License
 
 MIT
+
+## Concurrent Processing Pipeline (`v0.2`)
+
+- **`run_concurrent_pipeline` (`framepick.pipeline`)**: Decouples video decoding (dedicated producer thread with `cap.grab()` frame skipping) from OpenCV focus scoring (`ThreadPoolExecutor` workers releasing the GIL), bounded by a fixed-size queue to cap memory usage on long streams.
