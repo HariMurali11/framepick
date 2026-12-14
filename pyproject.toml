@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "framepick"
+version = "0.1.0"
+description = "Select sharp, usable frames from manufacturing video"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { file = "LICENSE" }
+authors = [{ name = "Hari Murali" }]
+dependencies = ["numpy>=2", "opencv-python-headless>=4.8"]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff"]
+bench = ["matplotlib", "scikit-image", "scipy"]
+
+[project.scripts]
+framepick = "framepick.__main__:main"
+
+[tool.setuptools]
+packages = ["framepick"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
