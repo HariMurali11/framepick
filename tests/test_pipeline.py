@@ -2,6 +2,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import pytest
 
 from framepick.pipeline import run_concurrent_pipeline
 
@@ -33,3 +34,8 @@ def test_concurrent_pipeline_selects_sharpest_with_nms(tmp_path: Path) -> None:
     )
     assert len(picked) == 2
     assert [p.frame_idx for p in picked] == [5, 20]
+
+
+def test_missing_video_raises() -> None:
+    with pytest.raises(ValueError):
+        run_concurrent_pipeline("missing.mp4", lambda gray: 0.0)

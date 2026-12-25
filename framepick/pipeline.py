@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import queue
-import threading
+from collections import deque
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Any
 
 import cv2
 import numpy as np
@@ -29,61 +27,56 @@ def run_concurrent_pipeline(
     max_workers: int = 4,
     queue_size: int = 32,
 ) -> list[ScoredFrame]:
-    """Bounded producer-consumer video frame selector with temporal NMS."""
-    frame_queue: queue.Queue[tuple[int, float, np.ndarray] | None] = queue.Queue(maxsize=queue_size)
-    results: list[ScoredFrame] = []
-    results_lock = threading.Lock()
+    """Score frames in parallel with bounded memory, then apply temporal NMS.
 
-    def producer() -> None:
-        cap = cv2.VideoCapture(video_path)
-        if not cap.isOpened():
-            frame_queue.put(None)
-            raise RuntimeError(f"Cannot open video: {video_path}")
-        fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-        idx = 0
-        try:
-            while True:
-                ok = cap.grab()
-                if not ok:
-                    break
+    At most `queue_size` decoded frames are held while scoring. Only the numbers are
+    kept, and the selected frames are decoded again at the end.
+    """
+    cap = cv2.VideoCapture(video_path)
+    if not cap.isOpened():
+        raise ValueError(f"cannot open video: {video_path}")
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+
+    def score(idx: int, frame: np.ndarray) -> tuple[int, float, float]:
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        return idx, float(scorer(gray)), float(np.mean(gray))
+
+    scores: list[tuple[int, float, float]] = []
+    pending: deque = deque()
+    try:
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            idx = 0
+            while cap.grab():
                 if idx % step == 0:
                     ok, frame = cap.retrieve()
                     if ok:
-                        frame_queue.put((idx, idx / fps, frame))
+                        pending.append(pool.submit(score, idx, frame))
+                        if len(pending) >= queue_size:
+                            scores.append(pending.popleft().result())
                 idx += 1
-        finally:
-            cap.release()
-            frame_queue.put(None)
+            scores.extend(f.result() for f in pending)
+    finally:
+        cap.release()
 
-    def score_one(item: tuple[int, float, np.ndarray]) -> None:
-        idx, ts, frame = item
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        sharp = float(scorer(gray))
-        bright = float(np.mean(gray))
-        with results_lock:
-            results.append(ScoredFrame(idx, ts, sharp, bright, frame))
-
-    prod_thread = threading.Thread(target=producer, daemon=True)
-    prod_thread.start()
-
-    with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        futures: list[Any] = []
-        while True:
-            item = frame_queue.get()
-            if item is None:
-                break
-            futures.append(pool.submit(score_one, item))
-        for fut in futures:
-            fut.result()
-
-    prod_thread.join()
-
-    results.sort(key=lambda r: r.sharpness, reverse=True)
-    selected: list[ScoredFrame] = []
-    for cand in results:
-        if all(abs(cand.timestamp_s - s.timestamp_s) >= min_gap_s for s in selected):
+    selected: list[tuple[int, float, float]] = []
+    for cand in sorted(scores, key=lambda r: (-r[1], r[0])):
+        if all(abs(cand[0] - s[0]) / fps >= min_gap_s for s in selected):
             selected.append(cand)
             if len(selected) >= top_k:
                 break
 
-    return sorted(selected, key=lambda r: r.timestamp_s)
+    wanted = {s[0]: s for s in selected}
+    out: list[ScoredFrame] = []
+    cap = cv2.VideoCapture(video_path)
+    try:
+        idx = 0
+        while wanted and cap.grab():
+            if idx in wanted:
+                ok, frame = cap.retrieve()
+                if ok:
+                    _, sharp, bright = wanted.pop(idx)
+                    out.append(ScoredFrame(idx, idx / fps, sharp, bright, frame))
+            idx += 1
+    finally:
+        cap.release()
+    return out

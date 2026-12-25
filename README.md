@@ -51,4 +51,4 @@ MIT
 
 ## Concurrent Processing Pipeline (`v0.2`)
 
-- **`run_concurrent_pipeline` (`framepick.pipeline`)**: Decouples video decoding (dedicated producer thread with `cap.grab()` frame skipping) from OpenCV focus scoring (`ThreadPoolExecutor` workers releasing the GIL), bounded by a fixed-size queue to cap memory usage on long streams.
+- **`run_concurrent_pipeline` (`framepick.pipeline`)**: Scores frames on a `ThreadPoolExecutor` with a fixed limit on frames in flight, keeps only the scores, then decodes the selected frames again.
